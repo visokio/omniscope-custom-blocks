@@ -5,6 +5,8 @@ Chrome, driven by the visokio-omniprint package, opens each page in a window of 
 shows. The output lists the files written.
 """
 import os
+import re
+import unicodedata
 from urllib.parse import quote, urlsplit, urlunsplit
 
 import pandas as pd
@@ -45,6 +47,54 @@ def hide(message, password):
     return message
 
 
+# A file name has to work on Windows, macOS and Linux, wherever the server runs and the files end up
+FORBIDDEN_CHARACTERS = re.compile(r'[\\/:*?"<>|\x00-\x1f\x7f]')  # Windows' list; covers macOS's ":" and Linux's "/"
+# Device names Windows refuses as a file name, in any case and with any extension ("con.png", "Nul.txt.png")
+WINDOWS_RESERVED_NAME = re.compile(r"^(con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3])(\..*)?$",
+                                   re.IGNORECASE)
+# The longest stem, in UTF-8 bytes: file systems allow 255 bytes in a name (macOS and Linux count UTF-8 bytes); this
+# leaves room for "_<n>" from unique() and ".png"
+MAX_STEM_BYTES = 200
+
+
+def png_file_name(name):
+    """A screenshot file name from a field value, safe on Windows, macOS and Linux; empty when nothing usable is left.
+
+    Characters a file name can't hold are removed, spaces collapsed, leading and trailing dots and spaces trimmed
+    (Windows drops trailing ones; a leading dot hides the file on macOS and Linux), a Windows device name is made
+    valid (see below), the name is cut to MAX_STEM_BYTES, and ".png" is added (an existing ".png" in any case becomes
+    ".png").
+
+    Windows device names (CON, NUL, COM1, ...) follow the block's usual "<name>_<n>.png" pattern: "con" -> "con_0".
+    Windows refuses a device name whatever follows its first dot, so a suffix cannot fix "nul.txt" ("nul.txt_0" is
+    still refused); that less likely case gets a "_" in front instead: "nul.txt" -> "_nul.txt".
+    """
+    if isinstance(name, float) and name.is_integer():
+        name = int(name)  # 42, not 42.0, from a number field that has empty values
+    name = unicodedata.normalize("NFC", text(name))  # one form for accented letters, as macOS may store either
+    name = re.sub(r"\s+", " ", name)  # tabs and line breaks become spaces, before control characters are removed
+    name = re.sub(r" {2,}", " ", FORBIDDEN_CHARACTERS.sub("", name)).strip(" .")
+    if name.lower().endswith(".png"):
+        name = name[:-4].rstrip(" .")
+    if not name:
+        return ""
+    reserved = WINDOWS_RESERVED_NAME.match(name)
+    if reserved:
+        name = "_" + name if reserved.group(2) else name + "_0"
+    name = name.encode("utf-8")[:MAX_STEM_BYTES].decode("utf-8", "ignore").rstrip(" .")  # never splits a character
+    return name + ".png"
+
+
+def unique(name, taken):
+    """name, or name_2.png, name_3.png, ... if a screenshot of this run already has it (case-insensitively)."""
+    stem, candidate, n = name[:-4], name, 1
+    while candidate.lower() in taken:
+        n += 1
+        candidate = f"{stem}_{n}.png"
+    taken.add(candidate.lower())
+    return candidate
+
+
 def screen_size(resolution, orientation):
     """(width, height) in pixels of the screenshots: the resolution, turned on its side for Portrait."""
     width, height = (int(v) for v in str(resolution).lower().split("x"))
@@ -83,6 +133,8 @@ tinify_width = api.get_option("tinify_width")
 user = text(api.get_option("auth_username"))
 password = api.get_option("auth_password") or ""
 
+file_name_field = text(api.get_option("file_name_field"))
+
 data = api.read_input_records(input_number=0)
 if data is None:
     api.abort("Connect the records holding the web page URLs.")
@@ -90,6 +142,8 @@ if not url_field:
     api.abort("Choose the field holding the web page URLs.")
 if url_field not in data.columns:
     api.abort(f"The field {url_field!r} is not in the input. Choose the field holding the web page URLs.")
+if file_name_field and file_name_field not in data.columns:
+    api.abort(f"The field {file_name_field!r} is not in the input. Choose the field holding the file names, or none.")
 if not folder:
     api.abort("Choose the output folder for the screenshots.")
 if delay is None:
@@ -110,12 +164,15 @@ except OSError as exc:
 camera = SizedImage(width, height)
 shots = []
 skipped = 0
+taken = set()  # file names used in this run, lower case
 for position, (_, row) in enumerate(data.iterrows()):
     url = text(row[url_field])
     if not url:
         skipped += 1
         continue
-    file_name = f"screenshot_{position}.png"
+    # The record's own file name if there is a field for it; otherwise (or if empty) numbered by record
+    file_name = unique((file_name_field and png_file_name(row[file_name_field])) or f"screenshot_{position}.png",
+                       taken)
     path = os.path.join(folder, file_name)
     api.update_message(f"Screenshot of {url} ({len(shots) + 1} of {len(data) - skipped})")
     try:

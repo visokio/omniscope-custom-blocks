@@ -6,7 +6,7 @@ Dashboards and web pages often need to travel as pictures: a chart in an email, 
 
 - Each input record holds a **URL**: a Report tab, or any web page the server can reach.
 - The **screenshot size** (for example 1280x720) is the size of each PNG: Chrome's page area is set to it. **Portrait** turns the size on its side (720x1280).
-- PNGs are saved in the **output folder** (created if missing) as `screenshot_0.png`, `screenshot_1.png`, ..., numbered by record from 0.
+- PNGs are saved in the **output folder** (created if missing) as `screenshot_0.png`, `screenshot_1.png`, ..., numbered by record from 0. Or choose a **screenshot file name field** (text, or a number such as an order ID) to name each PNG from its record. Names are made safe on Windows, macOS and Linux: characters a file name can't hold (`\ / : * ? " < > |` and control characters) are removed, leading and trailing dots and spaces are trimmed, a Windows device name such as `CON` gets `_0` (`CON_0.png`), or a `_` in front when a dot follows it (`nul.txt` gives `_nul.txt.png`), long names are cut to 200 bytes, and `.png` is added. A name used twice (ignoring case) gets `_2`, `_3`, ...; a record with an empty name falls back to the numbered name.
 - **Create PDF** also makes one PDF (`screenshots.pdf` unless named), one page per screenshot, each page the size of the screenshot.
 - **Shrink with Tinify** shrinks each PNG to a width with the Tinify web service (needs an API key); the PDF is made from the full-size screenshots first.
 - **Username and password**, for pages behind Basic Authentication, are used only to open the page: the output holds the URL as given. Chrome sends them in the address (`user:password@host`), so over `http://` to another machine they travel unencrypted: use `https://`, or the server's own address (`127.0.0.1`).
@@ -27,6 +27,7 @@ Omniscope installs visokio-omniprint with pip on first run (the manifest's `depe
 | Option | Name in script | Type | Description |
 |---|---|---|---|
 | URL field | `url_field` | Field (text) | The field holding each page's address. |
+| Screenshot file name field | `file_name_field` | Field (text or integer) | Optional. The field holding each screenshot's file name. Empty: numbered by record. |
 | Screenshot size | `resolution` | Choice | 3840x2160, 2560x1440, 1920x1080, 1600x1200, 1280x960, 1280x720 (the default), 1024x768, or A4 (1123x794). |
 | Orientation | `orientation` | Choice | Landscape (`L`, the default) or Portrait (`P`, the size turned on its side). |
 | Output folder | `folder_path` | File (folder) | Where the PNGs and the PDF are saved. Created if missing; files with the same names are replaced. |

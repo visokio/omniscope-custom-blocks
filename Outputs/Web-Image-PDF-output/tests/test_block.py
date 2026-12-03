@@ -194,6 +194,60 @@ def test_missing_urls_are_skipped_and_the_folder_is_created(chrome, tmp_path):
     assert res.final_message.endswith("2 records without a URL skipped.")
 
 
+def test_file_names_from_a_field(chrome, tmp_path):
+    # OB-870: the screenshot's file name can come from a field; empty values fall back to screenshot_<n>.png
+    df = pd.DataFrame({
+        "URL": [TAB, TAB, TAB, TAB, TAB, TAB],
+        "Name": ["North / East: Q1?", "board.PNG", "board", None, "  ...  ", 42],
+    })
+    res = run_block(HERE, df, options(tmp_path, file_name_field="Name", create_pdf=True)).raise_for_error()
+    names = res.output(0)["Screenshot filename"].tolist()
+    assert names == ["North East Q1.png", "board.png", "board_2.png", "screenshot_3.png", "screenshot_4.png",
+                     "42.png"]
+    assert sorted(os.listdir(tmp_path)) == sorted(names + ["screenshots.pdf"])
+    assert len(chrome.pdfs[0]["pages"]) == len(names)  # one page per screenshot, whatever its name
+
+
+def test_file_names_work_on_windows_macos_and_linux(chrome, tmp_path):
+    names_in = [
+        "CON", "nul.txt", "Com1.PNG", "lpt9",  # Windows device names, in any case and with any extension
+        "Cafe\u0301",  # decomposed, as macOS may store it: becomes the composed form
+        "tab\tand\nline break", "a\x00b\x7fc",  # whitespace becomes a space; control characters go
+        ".hidden", "trailing. . .",  # no leading dot (hidden on macOS and Linux), no trailing dot or space (Windows)
+        "x" * 300, "\u00e9" * 150,  # cut to 200 UTF-8 bytes, never in the middle of a character
+    ]
+    df = pd.DataFrame({"URL": [TAB] * len(names_in), "Name": names_in})
+    res = run_block(HERE, df, options(tmp_path, file_name_field="Name")).raise_for_error()
+    names = res.output(0)["Screenshot filename"].tolist()
+    assert names == [
+        "CON_0.png", "_nul.txt.png", "Com1_0.png", "lpt9_0.png",
+        "Caf\u00e9.png",
+        "tab and line break.png", "abc.png",
+        "hidden.png", "trailing.png",
+        "x" * 200 + ".png", "\u00e9" * 100 + ".png",
+    ]
+    assert all(len(n.encode("utf-8")) <= 255 for n in names)
+    assert sorted(os.listdir(tmp_path)) == sorted(names)
+
+
+def test_repeated_numbers_get_numbered_names(chrome, tmp_path):
+    # An integer field (e.g. an order ID) with repeats and an empty value; the empty one falls back to its position
+    df = pd.DataFrame({"URL": [TAB] * 5, "ID": pd.array([42, 42, None, 7, 42], dtype="Int64")})
+    res = run_block(HERE, df, options(tmp_path, file_name_field="ID")).raise_for_error()
+    assert res.output(0)["Screenshot filename"].tolist() == ["42.png", "42_2.png", "screenshot_2.png", "7.png",
+                                                              "42_3.png"]
+
+
+def test_without_a_file_name_field_the_names_are_numbered(chrome, tmp_path):
+    out = run_block(HERE, SAMPLE, options(tmp_path, file_name_field=None)).raise_for_error().output(0)
+    assert out["Screenshot filename"].tolist() == [f"screenshot_{i}.png" for i in range(4)]
+
+
+def test_a_missing_file_name_field_aborts(chrome, tmp_path):
+    res = run_block(HERE, SAMPLE, options(tmp_path, file_name_field="Title"))
+    assert res.status == "aborted" and "'Title'" in res.final_message
+
+
 def test_bad_options_and_chrome_errors_abort(monkeypatch, chrome, tmp_path):
     assert run_block(HERE, None, options(tmp_path)).status == "aborted"
     res = run_block(HERE, SAMPLE, options(tmp_path, url_field=None))
