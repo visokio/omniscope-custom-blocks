@@ -45,7 +45,7 @@
         {
             "name": "file_name_field",
             "title": "Screenshot file name field",
-            "description": "Optional. The field holding each screenshot's file name (.png is added if missing). Empty: screenshot_0.png, screenshot_1.png, ...",
+            "description": "Optional. The field (text or integer) whose value names each screenshot file; .png is added if missing. Names are made valid on Windows, macOS and Linux: characters a file name can't hold are removed, leading and trailing dots and spaces trimmed, long names shortened, and Windows-reserved names such as CON adjusted (CON_0.png). A name already used gets _2, _3, ...; an empty value gives the numbered name, screenshot_<row>.png. Files with the same name in the folder are replaced. Not set: screenshot_0.png, screenshot_1.png, ...",
             "groupTitle": "Screenshot",
             "width": "ONE",
             "@visokiotype": "CustomBlockSchema.FieldCustomBlockPublicOption",
