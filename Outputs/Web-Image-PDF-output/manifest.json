@@ -54,7 +54,7 @@
             "defaultValue": null,
             "fieldTypes": [
                 "STRING",
-                "INTEGER"
+                "LONG"
             ]
         },
         {
