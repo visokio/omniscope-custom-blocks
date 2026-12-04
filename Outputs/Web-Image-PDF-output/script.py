@@ -6,9 +6,6 @@ shows. The output lists the files written.
 """
 import os
 import re
-import sys
-import time
-import traceback
 import unicodedata
 from urllib.parse import quote, urlsplit, urlunsplit
 
@@ -19,36 +16,6 @@ from visokio_omniprint import Image, ImagesPdf
 api = OmniscopeApi()
 
 FIELDS = ["URL", "Screenshot path", "Screenshot filename", "PDF"]
-
-# FIXME debug "Unknown status": remove these logs before the pull request
-_DEBUG_START = time.time()
-
-
-def debug(message):
-    """A line in the block's log (stdout and stderr, in case only one is shown)."""
-    line = f"[WEBIMG-DEBUG +{time.time() - _DEBUG_START:.1f}s] {message}"
-    print(line, flush=True)
-    print(line, file=sys.stderr, flush=True)
-
-
-def _debug_excepthook(kind, value, tb):
-    debug("UNCAUGHT " + "".join(traceback.format_exception(kind, value, tb)))
-    sys.__excepthook__(kind, value, tb)
-
-
-sys.excepthook = _debug_excepthook
-_api_abort = api.abort
-
-
-def _logged_abort(message=""):
-    debug(f"api.abort({message!r})")
-    return _api_abort(message)
-
-
-api.abort = _logged_abort
-debug(f"start: python {sys.version.split()[0]}, cwd {os.getcwd()}, pid {os.getpid()}, argv {sys.argv}")
-for _name in ("abort", "close", "cancel", "write_output_records", "update_message", "read_input_records"):
-    debug(f"api.{_name} exists: {hasattr(api, _name)}")
 
 
 def text(value):
@@ -167,16 +134,8 @@ user = text(api.get_option("auth_username"))
 password = api.get_option("auth_password") or ""
 
 file_name_field = text(api.get_option("file_name_field"))
-debug(f"options: url_field={url_field!r} folder={folder!r} resolution={resolution!r} orientation={orientation!r} "
-      f"delay={delay!r} create_pdf={create_pdf} pdf_name={pdf_name!r} compressed={compressed} tinify={tinify} "
-      f"user set={bool(user)} file_name_field={file_name_field!r}")
 
 data = api.read_input_records(input_number=0)
-if data is None:
-    debug("input 0: None")
-else:
-    debug(f"input 0: {len(data)} records, columns {list(data.columns)}, dtypes {dict(data.dtypes.astype(str))}")
-    debug(f"input 0 rows: {data.to_dict('records')}")
 if data is None:
     api.abort("Connect the records holding the web page URLs.")
 if not url_field:
@@ -196,7 +155,6 @@ if tinify and (not tinify_key or not tinify_width or tinify_width <= 0):
 if not pdf_name.lower().endswith(".pdf"):
     pdf_name += ".pdf"
 width, height = screen_size(resolution, orientation)
-debug(f"checks passed; screen {width}x{height}, delay {delay}")
 
 try:
     os.makedirs(folder, exist_ok=True)
@@ -216,18 +174,13 @@ for position, (_, row) in enumerate(data.iterrows()):
     file_name = unique((file_name_field and png_file_name(row[file_name_field])) or f"screenshot_{position}.png",
                        taken)
     path = os.path.join(folder, file_name)
-    debug(f"record {position}: url={url!r} name value="
-          f"{(row[file_name_field] if file_name_field else None)!r} -> {file_name!r}")
     api.update_message(f"Screenshot of {url} ({len(shots) + 1} of {len(data) - skipped})")
     try:
         camera.grab_screenshot_in_path(with_credentials(url, user, password), delay, api.is_docker(), path)
     except Exception as exc:  # noqa: BLE001 - Chrome errors stop the block with a clear message
         api.abort(f"Could not take a screenshot of record {position + 1} ({url}): {hide(str(exc), password)}")
-    debug(f"record {position}: written={os.path.exists(path)} size="
-          f"{os.path.getsize(path) if os.path.exists(path) else None}")
     shots.append({"URL": url, "Screenshot path": path, "Screenshot filename": file_name, "PDF": ""})
 
-debug(f"screenshots done: {len(shots)} taken, {skipped} skipped")
 if create_pdf and shots:
     # The PDF is made from the full-size screenshots: one page per screenshot, the page the size of the screenshot
     pdf_path = os.path.join(folder, pdf_name)
@@ -237,7 +190,6 @@ if create_pdf and shots:
     pages.create_pdf_in_path(pdf_path, orientation, resolution, compressed)
     for shot in shots:
         shot["PDF"] = pdf_path
-    debug(f"pdf {pdf_path!r}: written={os.path.exists(pdf_path)}")
 
 if tinify:
     for shot in shots:
@@ -246,25 +198,10 @@ if tinify:
         except Exception as exc:  # noqa: BLE001 - the Tinify service's errors (bad key, quota) stop the block
             api.abort(f"Tinify could not shrink {shot['Screenshot filename']}: {exc}")
 
-output = pd.DataFrame(shots, columns=FIELDS)
-debug(f"writing output 0: {len(output)} records, columns {list(output.columns)}, dtypes "
-      f"{dict(output.dtypes.astype(str))}")
-try:
-    _result = api.write_output_records(output, output_number=0)
-    debug(f"write_output_records returned {_result!r}")
-except BaseException as _exc:  # FIXME debug
-    debug("write_output_records FAILED: " + traceback.format_exc())
-    raise
+api.write_output_records(pd.DataFrame(shots, columns=FIELDS), output_number=0)
 summary = f"{len(shots)} screenshot{'s' if len(shots) != 1 else ''} saved in {folder}"
 if create_pdf and shots:
     summary += f", and {pdf_name}"
 if skipped:
     summary += f"; {skipped} record{'s' if skipped != 1 else ''} without a URL skipped"
-debug(f"closing with summary {summary + '.'!r}")
-try:
-    _result = api.close(summary + ".")
-    debug(f"close returned {_result!r}")
-except BaseException as _exc:  # FIXME debug
-    debug("close FAILED: " + traceback.format_exc())
-    raise
-debug("end of script")
+api.close(summary + ".")
